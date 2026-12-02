@@ -5,6 +5,7 @@ main.py — FastAPI application with health, chat, export-csv, and query history
 import csv
 import io
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -99,6 +100,21 @@ class ExportRequest(BaseModel):
     sql: str = Field(..., min_length=1)
 
 
+class SqlRequest(BaseModel):
+    sql: str = Field(..., min_length=1, max_length=4000)
+
+
+class SqlResponse(BaseModel):
+    sql: str
+    columns: list = []
+    rows: list = []
+    row_count: int = 0
+    truncated: bool = False
+    duration_ms: float = 0.0
+    csv_available: bool = False
+    error: ErrorDetail | None = None
+
+
 class HealthResponse(BaseModel):
     status: str
     db_connected: bool
@@ -136,6 +152,95 @@ async def health():
         counts=counts,
         llm_provider=llm_client.get_provider_name(),
         llm_configured=llm_client.is_configured(),
+    )
+
+
+@app.get("/api/schema")
+async def schema_overview():
+    """Return table schemas, row counts, and filter facets for the portal."""
+    if not database.db_exists():
+        return JSONResponse(
+            status_code=503,
+            content={"error": {"code": "db_missing", "message": "student_data.db not found."}},
+        )
+    return database.get_schema_overview()
+
+
+@app.get("/api/records/{table}")
+async def list_records(
+    table: str,
+    search: str = "",
+    department: str = "",
+    semester: str = "",
+    limit: int = 100,
+    offset: int = 0,
+):
+    """Browse students, courses, or enrollments with parameterized filters."""
+    if not database.db_exists():
+        return JSONResponse(
+            status_code=503,
+            content={"error": {"code": "db_missing", "message": "student_data.db not found."}},
+        )
+    try:
+        return database.browse_records(
+            table=table,
+            search=search,
+            department=department,
+            semester=semester,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as ve:
+        return JSONResponse(
+            status_code=404,
+            content={"error": {"code": "unknown_table", "message": str(ve)}},
+        )
+
+
+@app.post("/api/sql", response_model=SqlResponse)
+@_rate_limit("60/minute")
+async def run_sql_endpoint(request: Request, req: SqlRequest):
+    """Validate and execute a direct read-only SQL query from the SQL Workbench."""
+    if not database.db_exists():
+        return JSONResponse(
+            status_code=503,
+            content={"error": {"code": "db_missing", "message": "student_data.db not found."}},
+        )
+
+    try:
+        clean_sql = validate(req.sql)
+    except ValidationError as ve:
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"code": ve.code, "message": ve.message}},
+        )
+
+    started = time.perf_counter()
+    try:
+        result = database.execute_query(clean_sql)
+    except Exception as exc:
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"code": "query_failed", "message": str(exc)}},
+        )
+    duration_ms = round((time.perf_counter() - started) * 1000, 2)
+
+    history.add_entry(
+        question=f"SQL: {clean_sql[:90]}{'...' if len(clean_sql) > 90 else ''}",
+        sql=clean_sql,
+        answer=f"Returned {result['row_count']} row(s) in {duration_ms} ms.",
+        row_count=result["row_count"],
+        status="success",
+    )
+
+    return SqlResponse(
+        sql=clean_sql,
+        columns=result["columns"],
+        rows=result["rows"],
+        row_count=result["row_count"],
+        truncated=result["truncated"],
+        duration_ms=duration_ms,
+        csv_available=result["row_count"] > 0,
     )
 
 

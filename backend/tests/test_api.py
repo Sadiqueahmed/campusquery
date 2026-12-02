@@ -159,14 +159,47 @@ def test_frontend_static_serving():
     assert "CampusQuery" in response.text
 
 
+def test_schema_endpoint():
+    response = client.get("/api/schema")
+    assert response.status_code == 200
+    data = response.json()
+    table_names = [t["name"] for t in data["tables"]]
+    assert table_names == ["students", "courses", "enrollments"]
+    assert "Computer Science" in data["departments"]
+    assert len(data["semesters"]) > 0
+
+
+def test_records_browser_endpoints():
+    res = client.get("/api/records/students?search=Rahul")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["table"] == "students"
+    assert data["row_count"] >= 1
+    assert "roll_number" in data["columns"]
+
+    res_enroll = client.get("/api/records/enrollments?department=Mathematics")
+    assert res_enroll.status_code == 200
+    assert res_enroll.json()["row_count"] > 0
+
+    res_bad = client.get("/api/records/unknown_table")
+    assert res_bad.status_code == 404
+
+
+def test_sql_workbench_endpoint():
+    res = client.post("/api/sql", json={"sql": "SELECT roll_number, name FROM students LIMIT 3"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["row_count"] == 3
+    assert data["columns"] == ["roll_number", "name"]
+    assert data["csv_available"] is True
+    assert data["duration_ms"] >= 0
+
+    blocked = client.post("/api/sql", json={"sql": "DROP TABLE students"})
+    assert blocked.status_code == 400
+    assert blocked.json()["error"]["code"] == "blocked_unsafe_sql"
+
+
 def test_global_exception_handler():
-    with patch("main.process_question", new_callable=AsyncMock) as mock_process:
-        mock_process.side_effect = RuntimeError("Simulated internal crash")
-        response = client.post("/api/chat", json={"question": "Trigger error"})
-        assert response.status_code == 500
-        data = response.json()
-        assert data["error"]["code"] == "server_error"
-        assert "unexpected error" in data["answer"].lower()
     with patch("main.process_question", new_callable=AsyncMock) as mock_process:
         mock_process.side_effect = RuntimeError("Simulated internal crash")
         response = client.post("/api/chat", json={"question": "Trigger error"})

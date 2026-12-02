@@ -15,7 +15,7 @@ export default function SampleQuestions({ onSelect, compact = false }) {
           <button
             key={q}
             onClick={() => onSelect(q)}
-            className="text-xs px-2.5 py-1 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-400 transition-colors truncate max-w-[260px]"
+            className="text-xs px-2.5 py-1 rounded-md bg-stone-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-teal-50 hover:text-teal-700 dark:hover:bg-teal-950/60 dark:hover:text-teal-300 transition-colors truncate max-w-[260px]"
             title={q}
           >
             {q}
@@ -26,12 +26,12 @@ export default function SampleQuestions({ onSelect, compact = false }) {
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-2xl">
       {QUESTIONS.map((q) => (
         <button
           key={q}
           onClick={() => onSelect(q)}
-          className="text-left text-sm px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-850 hover:border-indigo-300 dark:hover:border-indigo-600 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 text-gray-800 dark:text-gray-200 transition-colors shadow-xs"
+          className="text-left text-xs sm:text-sm px-4 py-3 rounded-xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-teal-500 dark:hover:border-teal-600 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 text-slate-700 dark:text-slate-200 transition-colors shadow-xs"
         >
           {q}
         </button>

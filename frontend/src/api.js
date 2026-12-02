@@ -1,5 +1,5 @@
 /**
- * api.js — Centralized fetch calls with error handling.
+ * api.js — Centralized HTTP client for CampusQuery endpoints.
  */
 
 const API_BASE = '/api';
@@ -20,8 +20,36 @@ export async function sendQuestion(question) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
   });
-  const data = await (await handleResponse(res)).json();
-  return data;
+  return (await handleResponse(res)).json();
+}
+
+/** POST /api/sql */
+export async function runSql(sql) {
+  const res = await fetch(`${API_BASE}/sql`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sql }),
+  });
+  return (await handleResponse(res)).json();
+}
+
+/** GET /api/schema */
+export async function fetchSchema() {
+  const res = await fetch(`${API_BASE}/schema`);
+  return (await handleResponse(res)).json();
+}
+
+/** GET /api/records/{table} */
+export async function fetchRecords(table, { search = '', department = '', semester = '', limit = 100, offset = 0 } = {}) {
+  const params = new URLSearchParams();
+  if (search) params.set('search', search);
+  if (department) params.set('department', department);
+  if (semester) params.set('semester', semester);
+  params.set('limit', String(limit));
+  params.set('offset', String(offset));
+
+  const res = await fetch(`${API_BASE}/records/${encodeURIComponent(table)}?${params.toString()}`);
+  return (await handleResponse(res)).json();
 }
 
 /** POST /api/export-csv — returns a Blob */
