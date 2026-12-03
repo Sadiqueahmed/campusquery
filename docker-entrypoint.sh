@@ -1,9 +1,11 @@
 #!/bin/sh
 set -e
 
+TARGET_DB="${DB_PATH:-/app/backend/student_data.db}"
+
 # Seed database if not present
-if [ ! -f "/app/backend/student_data.db" ]; then
-    echo "Initializing student database..."
+if [ ! -f "$TARGET_DB" ]; then
+    echo "Initializing student database at $TARGET_DB..."
     cd /app/backend && python seed.py
 fi
 

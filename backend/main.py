@@ -77,8 +77,15 @@ app.add_middleware(
 
 
 # ── Pydantic models ──
+class ChatTurn(BaseModel):
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., max_length=2000)
+    sql: str | None = Field(default=None, max_length=4000)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
 
 
 class ErrorDetail(BaseModel):
@@ -97,7 +104,7 @@ class ChatResponse(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    sql: str = Field(..., min_length=1)
+    sql: str = Field(..., min_length=1, max_length=4000)
 
 
 class SqlRequest(BaseModel):
@@ -253,7 +260,10 @@ async def chat_endpoint(request: Request, req: ChatRequest):
             error=ErrorDetail(code="db_missing", message="student_data.db not found."),
         )
 
-    result = await process_question(req.question)
+    result = await process_question(
+        req.question,
+        history=[turn.model_dump() for turn in req.history],
+    )
 
     # Wrap error dict into ErrorDetail if present
     error = None
@@ -303,6 +313,12 @@ async def clear_history_endpoint():
 @_rate_limit("20/minute")
 async def export_csv(request: Request, req: ExportRequest):
     """Re-validate and re-execute the SQL, then stream as CSV."""
+    if not database.db_exists():
+        return JSONResponse(
+            status_code=503,
+            content={"error": {"code": "db_missing", "message": "student_data.db not found."}},
+        )
+
     # Validate again — never trust client-sent SQL
     try:
         clean_sql = validate(req.sql)
@@ -332,7 +348,10 @@ async def export_csv(request: Request, req: ExportRequest):
     for row in result["rows"]:
         safe_row = []
         for cell in row:
-            if isinstance(cell, str) and cell and cell[0] in ('=', '+', '-', '@'):
+            if isinstance(cell, str) and cell and (
+                cell[0] in ('=', '+', '-', '@', '\t', '\r')
+                or cell.lstrip()[:1] in ('=', '+', '-', '@')
+            ):
                 cell = "'" + cell  # Neutralize formula injection
             safe_row.append(cell)
         writer.writerow(safe_row)
@@ -348,14 +367,18 @@ async def export_csv(request: Request, req: ExportRequest):
 # ── Production static frontend serving (Docker or single-port) ──
 _DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if _DIST_DIR.is_dir():
+    _DIST_ROOT = _DIST_DIR.resolve()
     app.mount("/assets", StaticFiles(directory=_DIST_DIR / "assets"), name="assets")
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
         # Don't catch /api
-        if full_path.startswith("api/"):
+        if full_path == "api" or full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        target = _DIST_DIR / full_path
-        if target.is_file():
+        target = (_DIST_DIR / full_path).resolve()
+        if target.is_relative_to(_DIST_ROOT) and target.is_file():
             return FileResponse(target)
-        return FileResponse(_DIST_DIR / "index.html")
+        return FileResponse(
+            _DIST_DIR / "index.html",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )

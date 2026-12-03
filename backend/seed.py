@@ -7,10 +7,11 @@ import sqlite3
 import os
 from datetime import date
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "student_data.db")
+DB_PATH = os.getenv("DB_PATH") or os.path.join(os.path.dirname(__file__), "student_data.db")
 
 
 def seed():
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
     cur = conn.cursor()

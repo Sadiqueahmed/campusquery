@@ -11,9 +11,10 @@ Security layers:
 
 import sqlite3
 import os
+from pathlib import Path
 from typing import Optional
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "student_data.db")
+DB_PATH = os.getenv("DB_PATH") or os.path.join(os.path.dirname(__file__), "student_data.db")
 
 # Maximum rows returned per query
 MAX_ROWS = 500
@@ -33,9 +34,14 @@ def _authorizer(action, arg1, arg2, db_name, trigger_name):
     return sqlite3.SQLITE_DENY
 
 
+def _ro_uri() -> str:
+    """Build a SQLite read-only URI safe for paths with spaces or special characters."""
+    return f"{Path(DB_PATH).resolve().as_uri()}?mode=ro"
+
+
 def get_read_connection() -> sqlite3.Connection:
     """Open a hardened read-only connection."""
-    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn = sqlite3.connect(_ro_uri(), uri=True)
     conn.execute("PRAGMA query_only = ON")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.set_authorizer(_authorizer)
@@ -69,37 +75,53 @@ def execute_query(sql: str, params: tuple = ()) -> dict:
 
 def get_schema() -> str:
     """Read the CREATE TABLE statements from the database for the LLM prompt."""
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    )
-    schemas = [row[0] for row in cur.fetchall() if row[0]]
-    conn.close()
-    return "\n\n".join(schemas)
+    conn = sqlite3.connect(_ro_uri(), uri=True)
+    try:
+        cur = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )
+        schemas = [row[0] for row in cur.fetchall() if row[0]]
+        return "\n\n".join(schemas)
+    finally:
+        conn.close()
 
 
 def get_distinct_values() -> dict:
     """Fetch distinct values the LLM needs for exact name matching."""
-    conn = sqlite3.connect(DB_PATH)
-    result = {}
-    for col_label, query in [
-        ("student_departments",  "SELECT DISTINCT department FROM students ORDER BY department"),
-        ("course_departments",   "SELECT DISTINCT department FROM courses ORDER BY department"),
-        ("course_names",         "SELECT DISTINCT course_name FROM courses ORDER BY course_name"),
-    ]:
-        result[col_label] = [r[0] for r in conn.execute(query).fetchall()]
-    conn.close()
-    return result
+    conn = sqlite3.connect(_ro_uri(), uri=True)
+    try:
+        result = {}
+        for col_label, query in [
+            ("student_departments",  "SELECT DISTINCT department FROM students ORDER BY department"),
+            ("course_departments",   "SELECT DISTINCT department FROM courses ORDER BY department"),
+            ("course_names",         "SELECT DISTINCT course_name FROM courses ORDER BY course_name"),
+            ("course_codes",         "SELECT course_code FROM courses ORDER BY course_code"),
+            ("instructors",          "SELECT DISTINCT instructor FROM courses ORDER BY instructor"),
+            (
+                "semesters",
+                "SELECT DISTINCT semester FROM enrollments "
+                "ORDER BY CAST(SUBSTR(semester, -4) AS INTEGER) DESC, "
+                "CASE WHEN semester LIKE 'Fall%' THEN 2 ELSE 1 END DESC",
+            ),
+            ("grades",               "SELECT DISTINCT grade FROM enrollments ORDER BY grade"),
+            ("years",                "SELECT DISTINCT year FROM students ORDER BY year"),
+        ]:
+            result[col_label] = [r[0] for r in conn.execute(query).fetchall()]
+        return result
+    finally:
+        conn.close()
 
 
 def get_table_counts() -> dict:
     """Return row counts for health check."""
-    conn = sqlite3.connect(DB_PATH)
-    counts = {}
-    for table in ("students", "courses", "enrollments"):
-        counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-    conn.close()
-    return counts
+    conn = sqlite3.connect(_ro_uri(), uri=True)
+    try:
+        counts = {}
+        for table in ("students", "courses", "enrollments"):
+            counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        return counts
+    finally:
+        conn.close()
 
 
 def db_exists() -> bool:
@@ -108,7 +130,7 @@ def db_exists() -> bool:
 
 def get_schema_overview() -> dict:
     """Return structured table metadata, row counts, and filter facets for the UI."""
-    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn = sqlite3.connect(_ro_uri(), uri=True)
     try:
         tables = []
         for table_name in ("students", "courses", "enrollments"):

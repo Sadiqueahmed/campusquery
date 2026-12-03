@@ -7,7 +7,7 @@ comment hiding, string literals containing keywords, and read-only enforcement.
 
 import sys
 import os
-import sqlite3
+import pytest
 
 # Allow importing from parent directory
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -29,6 +29,7 @@ def assert_valid(sql: str, label: str):
     except Exception as e:
         failed += 1
         print(f"  ✗ {label} — unexpected error: {e}")
+        raise AssertionError(f"{label} — unexpected error: {e}") from e
 
 
 def assert_blocked(sql: str, label: str):
@@ -36,19 +37,24 @@ def assert_blocked(sql: str, label: str):
     global passed, failed
     try:
         validate(sql)
-        failed += 1
-        print(f"  ✗ {label} — should have been blocked but was allowed")
     except ValidationError:
         passed += 1
         print(f"  ✓ {label}")
+        return
     except Exception as e:
         failed += 1
         print(f"  ✗ {label} — wrong exception type: {type(e).__name__}: {e}")
+        raise AssertionError(f"{label} — wrong exception type: {type(e).__name__}: {e}") from e
+
+    failed += 1
+    print(f"  ✗ {label} — should have been blocked but was allowed")
+    raise AssertionError(f"{label} — should have been blocked but was allowed")
 
 
 def test_valid_queries():
     print("\n── Valid Queries ──")
     assert_valid("SELECT * FROM students", "basic SELECT")
+    assert_valid("SELECT(1)", "SELECT without space before paren")
     assert_valid(
         "WITH cte AS (SELECT id FROM students) SELECT * FROM cte",
         "WITH CTE",
@@ -66,6 +72,10 @@ def test_valid_queries():
         "string literal containing 'delete' is allowed",
     )
     assert_valid(
+        "SELECT * FROM students WHERE name = 'replace me'",
+        "string literal containing 'replace' is allowed",
+    )
+    assert_valid(
         "SELECT REPLACE(name, 'a', 'b') FROM students",
         "REPLACE() function is allowed",
     )
@@ -81,10 +91,13 @@ def test_blocked_queries():
         "UPDATE",
     )
     assert_blocked("INSERT INTO students VALUES (99, 'x', 'x', 'x', 'x', 1, '2024-01-01')", "INSERT")
+    assert_blocked("REPLACE INTO students VALUES (1, 'x', 'x', 'x', 'x', 1, '2024-01-01')", "REPLACE statement")
     assert_blocked("TRUNCATE TABLE students", "TRUNCATE")
     assert_blocked("CREATE TABLE hack (id INTEGER)", "CREATE")
     assert_blocked("PRAGMA table_info(students)", "PRAGMA")
     assert_blocked("ATTACH DATABASE ':memory:' AS hack", "ATTACH")
+    assert_blocked("EXPLAIN SELECT * FROM students", "EXPLAIN")
+    assert_blocked("ANALYZE students", "ANALYZE")
     assert_blocked("", "empty input")
     assert_blocked("   ", "whitespace-only input")
 

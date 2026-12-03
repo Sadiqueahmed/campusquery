@@ -6,6 +6,8 @@ __pycache__/
 .pytest_cache/
 backend/venv/
 backend/student_data.db
+backend/query_history.json
+backend/data/
 backend/.env
 frontend/node_modules/
 frontend/dist/

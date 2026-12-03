@@ -14,6 +14,8 @@ frontend/dist/
 # Environment
 .env
 *.db
+query_history.json
+backend/data/
 
 # IDE
 .vscode/

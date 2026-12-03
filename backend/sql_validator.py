@@ -24,8 +24,9 @@ class ValidationError(Exception):
 # Keywords that are never allowed as SQL statements/commands
 _BLOCKED_KEYWORDS = {
     "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE",
-    "CREATE", "PRAGMA", "ATTACH", "DETACH", "VACUUM",
-    "EXEC", "EXECUTE", "LOAD_EXTENSION",
+    "CREATE", "PRAGMA", "ATTACH", "DETACH", "VACUUM", "REINDEX",
+    "ANALYZE", "EXPLAIN", "BEGIN", "COMMIT", "ROLLBACK",
+    "SAVEPOINT", "RELEASE", "EXEC", "EXECUTE", "LOAD_EXTENSION",
 }
 
 # REPLACE is blocked as a statement but allowed as a function (followed by "(")
@@ -110,7 +111,8 @@ def validate(sql: Optional[str]) -> str:
         )
 
     # Step 4: Must start with SELECT or WITH
-    first_word = sql.split()[0].upper()
+    start_match = re.match(r'^([A-Za-z_]+)\b', sql)
+    first_word = start_match.group(1).upper() if start_match else sql.split()[0].upper()
     if first_word not in ("SELECT", "WITH"):
         raise ValidationError(
             f"Only SELECT queries are allowed. Got: {first_word}",
@@ -128,8 +130,8 @@ def validate(sql: Optional[str]) -> str:
                 code="blocked_unsafe_sql",
             )
 
-    # Check REPLACE as statement (not as a function)
-    if _REPLACE_STMT_RE.search(sql):
+    # Check REPLACE as statement (not as a function), ignoring string literals
+    if _REPLACE_STMT_RE.search(sql_no_strings):
         raise ValidationError(
             "REPLACE statements are not allowed.",
             code="blocked_unsafe_sql",

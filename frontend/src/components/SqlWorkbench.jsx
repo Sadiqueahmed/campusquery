@@ -115,7 +115,7 @@ export default function SqlWorkbench({ sql, onSqlChange, onQueryExecuted }) {
       </div>
 
       {/* Editor Card */}
-      <div className="rounded-xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
+      <div className="rounded-xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
         <div className="px-4 py-2 border-b border-stone-200 dark:border-slate-800 bg-stone-50 dark:bg-slate-950/60 flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
             SQLite Read-Only Editor

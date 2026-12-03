@@ -1,20 +1,20 @@
 # CampusQuery
 
-Academic records portal and read-only SQL interface for university student, course, and enrollment data.
+Conversational Student & Course Assistant backed by a read-only SQLite academic database.
 
 [![CI](https://github.com/Sadiqueahmed/campusquery/actions/workflows/ci.yml/badge.svg)](https://github.com/Sadiqueahmed/campusquery/actions)
-[![Tests](https://img.shields.io/badge/Tests-28%2F28%20Passing-brightgreen.svg?style=flat)](backend/tests/)
+[![Tests](https://img.shields.io/badge/Tests-34%20Backend%20%2B%203%20Frontend%20Passing-brightgreen.svg?style=flat)](backend/tests/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=flat)](LICENSE)
 
-CampusQuery pairs direct database tooling (a filterable records browser, schema explorer, and read-only SQL workbench) with optional natural-language querying against a local SQLite database.
+CampusQuery pairs a clean chat interface (with multi-turn follow-up context, collapsible result tables/charts, CSV export, and persistent query history) with a multi-layer read-only SQLite execution engine and optional direct SQL/records APIs.
 
 ## Features
 
-- **Records Browser**: Search and filter `students`, `courses`, and `enrollments` by department, semester, roll number, or course code, with row click-through to student/course enrollments and CSV export.
-- **SQL Workbench**: Direct SQLite query editor (`SELECT` / `WITH` only) with schema click-to-insert, starter presets, execution timing, chart view, and CSV download.
-- **Natural-Language Querying**: Translates plain-English questions into SQLite queries (via Gemini, Groq, or local Ollama), validates and runs them read-only, and summarizes the results.
-- **Data Charts & Export**: Auto-detects numeric result columns for bar chart visualization; streams UTF-8 BOM CSV files with spreadsheet formula neutralization.
-- **Query Log & Theme Support**: Slide-out history drawer for re-running past questions or SQL queries, plus light/dark mode persistence.
+- **Conversational Student & Course Assistant**: Translates natural-language questions (including multi-turn follow-ups, greetings, schema questions, and grading-scale inquiries) into read-only SQLite queries via Gemini, Groq, or local Ollama, with a built-in deterministic fallback for common academic queries when offline or unconfigured.
+- **Interactive Results & Charts**: Expandable result tables with auto-detected bar chart visualization for numeric columns (`DataVisualization`) and copyable plain-text summaries.
+- **Safe CSV Export**: Streams UTF-8 BOM CSV files (`POST /api/export-csv`) with SQL re-validation and formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`).
+- **Persistent Query History & Theme Support**: Slide-out drawer backed by disk persistence (`backend/query_history.json`, capped at 50 entries) plus light/dark mode persistence.
+- **Direct Read-Only APIs**: Also exposes `/api/schema`, `/api/records/{table}`, and `/api/sql` endpoints protected by the same read-only SQLite sandbox.
 
 ## Architecture
 
@@ -111,7 +111,7 @@ Edit `backend/.env` if using natural-language querying:
 ```env
 LLM_PROVIDER=gemini
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 Start the API server:
@@ -149,16 +149,17 @@ The app runs on `http://localhost:8000`.
 | `POST` | `/api/sql` | Validate and execute a direct read-only SQL query |
 | `POST` | `/api/chat` | Convert natural language to SQL and summarize results |
 | `POST` | `/api/export-csv` | Re-validate SQL and stream UTF-8 BOM CSV |
-| `GET` | `/api/history` | Recent query log (up to 50 in-memory entries) |
+| `GET` | `/api/history` | Recent persistent query log (up to 50 entries) |
 | `DELETE` | `/api/history` | Clear query log |
 
 ## Tests
 
 ```bash
 ./backend/venv/bin/pytest backend/tests/ -v
+cd frontend && npm test
 ```
 
-Covers SQL validation rules (`test_sql_validator.py`), SQLite authorizer and runaway query protections (`test_database.py`), and FastAPI endpoint/CSV behavior (`test_api.py`).
+Covers SQL validation rules (`test_sql_validator.py`), SQLite authorizer and runaway query protections (`test_database.py`), FastAPI endpoint/fallback/CSV/history behavior (`test_api.py`), and frontend API client behavior (`frontend/tests/api.test.mjs`).
 
 ## Project Layout
 

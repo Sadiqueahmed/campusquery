@@ -1,63 +1,24 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import {
-  Search,
-  Table2,
-  Terminal,
-  Trash2,
-  History,
-  Send,
-  Loader2,
-  PanelLeftClose,
-  PanelLeftOpen,
-} from 'lucide-react';
-import { sendQuestion, fetchHistory, clearHistory, fetchSchema } from './api';
+import { GraduationCap, History, Plus, Send, Loader2, Bot, AlertCircle } from 'lucide-react';
+import { sendQuestion, fetchHistory, clearHistory, checkHealth } from './api';
 import ChatMessage from './components/ChatMessage';
 import SampleQuestions from './components/SampleQuestions';
 import HistoryDrawer from './components/HistoryDrawer';
 import ThemeToggle from './components/ThemeToggle';
-import SchemaSidebar from './components/SchemaSidebar';
-import RecordsBrowser from './components/RecordsBrowser';
-import SqlWorkbench from './components/SqlWorkbench';
 
-const DEFAULT_WORKBENCH_SQL =
-  'SELECT s.roll_number, s.name AS student_name, s.department, c.course_name, e.marks, e.grade\n' +
-  'FROM enrollments e\n' +
-  'JOIN students s ON e.student_id = s.id\n' +
-  'JOIN courses c ON e.course_id = c.id\n' +
-  'ORDER BY e.marks DESC\n' +
-  'LIMIT 20';
+const MAX_QUESTION_LENGTH = 500;
 
 export default function App() {
-  const [activeMode, setActiveMode] = useState('ask'); // 'ask' | 'records' | 'sql'
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [schema, setSchema] = useState(null);
-
-  // Records browser state
-  const [browseTable, setBrowseTable] = useState('students');
-
-  // SQL workbench state
-  const [workbenchSql, setWorkbenchSql] = useState(DEFAULT_WORKBENCH_SQL);
-
-  // Natural-language query state
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-
-  // History drawer state
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyList, setHistoryList] = useState([]);
+  const [historyError, setHistoryError] = useState('');
+  const [health, setHealth] = useState(null);
 
   const chatEndRef = useRef(null);
   const inputRef = useRef(null);
-
-  const loadSchema = useCallback(async () => {
-    try {
-      const data = await fetchSchema();
-      setSchema(data);
-    } catch (err) {
-      console.warn('Failed to fetch schema:', err);
-    }
-  }, []);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -71,28 +32,40 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadSchema();
     loadHistory();
-  }, [loadSchema, loadHistory]);
+    checkHealth()
+      .then((data) => setHealth(data))
+      .catch(() => setHealth({ status: 'unreachable', db_connected: false, llm_configured: false }));
+  }, [loadHistory]);
 
   useEffect(() => {
-    if (activeMode === 'ask') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages, loading, activeMode]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, loading]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [input]);
 
   const handleSend = async (text) => {
     const question = (text || input).trim();
     if (!question || loading) return;
 
-    setActiveMode('ask');
+    const recentHistory = messages.slice(-6).map((m) => ({
+      role: m.role,
+      content: (m.role === 'user' ? m.content : m.answer || '').slice(0, 1000),
+      sql: m.sql || null,
+    }));
+
     const userMsg = { role: 'user', content: question };
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
     setLoading(true);
 
     try {
-      const data = await sendQuestion(question);
+      const data = await sendQuestion(question, recentHistory);
       const assistantMsg = { role: 'assistant', ...data };
       setMessages((prev) => [...prev, assistantMsg]);
       loadHistory();
@@ -101,7 +74,7 @@ export default function App() {
         ...prev,
         {
           role: 'assistant',
-          answer: 'Could not reach the backend API. Ensure the FastAPI server is running.',
+          answer: 'Could not reach the assistant right now. Please try again in a moment.',
           error: { code: 'network_error', message: err.message },
           columns: [],
           rows: [],
@@ -122,275 +95,203 @@ export default function App() {
     }
   };
 
-  const handleClearChat = () => {
+  const handleNewChat = () => {
     setMessages([]);
     setInput('');
+    inputRef.current?.focus();
   };
 
   const handleClearHistory = async () => {
+    setHistoryError('');
     try {
       await clearHistory();
       setHistoryList([]);
     } catch (err) {
-      alert('Failed to clear history: ' + err.message);
+      setHistoryError(err.message || 'Failed to clear history.');
     }
   };
 
-  const handleOpenInSql = (sqlText) => {
-    setWorkbenchSql(sqlText);
-    setActiveMode('sql');
-  };
-
-  const handleSelectTableFromSidebar = (tableName) => {
-    if (activeMode === 'sql') {
-      setWorkbenchSql(`SELECT * FROM ${tableName} LIMIT 50`);
-    } else {
-      setBrowseTable(tableName);
-      setActiveMode('records');
-    }
-  };
-
-  const handleInsertToken = (colName) => {
-    if (activeMode === 'sql') {
-      setWorkbenchSql((prev) => (prev ? `${prev} ${colName}` : colName));
-    }
-  };
-
-  const totalSummary = schema?.tables
-    ? schema.tables.map((t) => `${t.row_count} ${t.name}`).join(' · ')
-    : 'SQLite';
+  const nlHistoryCount = historyList.filter((h) => !h.question?.startsWith('SQL: ')).length;
+  const serviceIssue =
+    health && (!health.db_connected || !health.llm_configured)
+      ? !health.db_connected
+        ? 'Database unavailable. Ensure the backend is running and seeded.'
+        : 'LLM API key not configured — basic built-in academic queries are still available.'
+      : '';
 
   return (
-    <div className="flex flex-col h-screen bg-stone-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      {/* ── Top Portal Header ── */}
-      <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 z-20">
-        {/* Left: Brand & Sidebar Toggle */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setSidebarOpen((v) => !v)}
-            className="hidden md:flex p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
-            title={sidebarOpen ? 'Hide schema sidebar' : 'Show schema sidebar'}
-            aria-label="Toggle schema sidebar"
-          >
-            {sidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
-          </button>
-
+    <div className="flex flex-col h-dvh bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      {/* ── Chatbot Header ── */}
+      <header className="border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-20">
+        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-teal-700 dark:bg-teal-600 text-white font-bold text-xs flex items-center justify-center tracking-tight shadow-xs">
-              CQ
+            <div className="w-9 h-9 rounded-xl bg-teal-700 dark:bg-teal-600 text-white flex items-center justify-center shadow-sm">
+              <GraduationCap className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                CampusQuery
-              </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                {totalSummary}
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                  CampusQuery
+                </h1>
+                {health && (
+                  <span
+                    className={`inline-block w-2 h-2 rounded-full ${
+                      health.db_connected && health.llm_configured
+                        ? 'bg-emerald-500'
+                        : 'bg-amber-500'
+                    }`}
+                    title={
+                      health.db_connected && health.llm_configured
+                        ? `Connected (${health.counts?.students ?? 0} students, ${health.counts?.courses ?? 0} courses)`
+                        : serviceIssue
+                    }
+                    aria-label={health.db_connected && health.llm_configured ? 'System online' : 'System degraded'}
+                  />
+                )}
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Student &amp; Course Assistant
               </p>
             </div>
           </div>
-        </div>
 
-        {/* Center: Primary Workspace Tabs */}
-        <nav className="inline-flex rounded-lg border border-stone-200 dark:border-slate-800 bg-stone-100/80 dark:bg-slate-950 p-0.5" aria-label="Workspace mode">
-          <button
-            onClick={() => setActiveMode('ask')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-              activeMode === 'ask'
-                ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>Ask Query</span>
-          </button>
-
-          <button
-            onClick={() => setActiveMode('records')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-              activeMode === 'records'
-                ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <Table2 className="w-3.5 h-3.5" />
-            <span>Records Browser</span>
-          </button>
-
-          <button
-            onClick={() => setActiveMode('sql')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-              activeMode === 'sql'
-                ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            <span>SQL Workbench</span>
-          </button>
-        </nav>
-
-        {/* Right: Utilities */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => {
-              loadHistory();
-              setHistoryOpen(true);
-            }}
-            className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 px-2.5 py-1.5 rounded-lg hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
-            title="View query log"
-            aria-label="View query log"
-          >
-            <History className="w-4 h-4" />
-            <span className="hidden sm:inline">Log</span>
-            {historyList.length > 0 && (
-              <span className="text-[10px] font-mono font-semibold px-1.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
-                {historyList.length}
-              </span>
+          <div className="flex items-center gap-1.5">
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-teal-300 transition-colors"
+                aria-label="Start new chat"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">New Chat</span>
+              </button>
             )}
-          </button>
 
-          <ThemeToggle />
-
-          {activeMode === 'ask' && messages.length > 0 && (
             <button
-              onClick={handleClearChat}
-              className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors px-2 py-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40"
-              aria-label="Clear query feed"
-              title="Clear query feed"
+              type="button"
+              onClick={() => {
+                setHistoryError('');
+                loadHistory();
+                setHistoryOpen(true);
+              }}
+              className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              title="View recent questions"
+              aria-label="View recent questions"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Clear</span>
+              <History className="w-4 h-4" />
+              <span className="hidden sm:inline">History</span>
+              {nlHistoryCount > 0 && (
+                <span className="text-[10px] font-semibold px-1.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                  {nlHistoryCount}
+                </span>
+              )}
             </button>
-          )}
+
+            <ThemeToggle />
+          </div>
         </div>
       </header>
 
-      {/* ── Main Split Workspace ── */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left Schema Sidebar */}
-        {sidebarOpen && (
-          <div className="hidden md:flex">
-            <SchemaSidebar
-              schema={schema}
-              activeMode={activeMode}
-              onSelectTable={handleSelectTableFromSidebar}
-              onInsertToken={handleInsertToken}
-            />
+      {/* ── Service Warning Banner (if DB/LLM unavailable) ── */}
+      {serviceIssue && (
+        <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900/60 px-4 py-2">
+          <div className="max-w-3xl mx-auto flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>{serviceIssue}</span>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Active Mode Content */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          {activeMode === 'records' && (
-            <RecordsBrowser
-              activeTable={browseTable}
-              onTableChange={setBrowseTable}
-              departments={schema?.departments || []}
-              semesters={schema?.semesters || []}
-              onOpenInSql={handleOpenInSql}
-            />
-          )}
+      {/* ── Conversation Feed ── */}
+      <main className="flex-1 overflow-y-auto px-4 py-6">
+        <div className="max-w-3xl mx-auto h-full">
+          {messages.length === 0 && !loading ? (
+            <div className="flex flex-col items-center justify-center min-h-full text-center py-8">
+              <div className="w-14 h-14 rounded-2xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-900 flex items-center justify-center mb-4 shadow-sm">
+                <GraduationCap className="w-7 h-7 text-teal-700 dark:text-teal-400" />
+              </div>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">
+                How can I help you today?
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-7 max-w-md leading-relaxed">
+                Ask about student grades, course enrollments, department performance, or request a downloadable report.
+              </p>
+              <SampleQuestions onSelect={handleSend} />
+            </div>
+          ) : (
+            <div className="space-y-5 pb-4">
+              {messages.map((msg, i) => (
+                <ChatMessage key={i} message={msg} />
+              ))}
 
-          {activeMode === 'sql' && (
-            <SqlWorkbench
-              sql={workbenchSql}
-              onSqlChange={setWorkbenchSql}
-              onQueryExecuted={loadHistory}
-            />
-          )}
-
-          {activeMode === 'ask' && (
-            <>
-              <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
-                <div className="max-w-3xl mx-auto space-y-5">
-                  {messages.length === 0 && !loading && (
-                    <div className="py-10 space-y-6">
-                      <div className="space-y-2">
-                        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                          Student &amp; Course Query Portal
-                        </h2>
-                        <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl">
-                          Ask a question in plain English, browse tables directly in{' '}
-                          <button
-                            onClick={() => setActiveMode('records')}
-                            className="text-teal-700 dark:text-teal-400 font-medium underline underline-offset-2"
-                          >
-                            Records Browser
-                          </button>
-                          , or write custom queries in{' '}
-                          <button
-                            onClick={() => setActiveMode('sql')}
-                            className="text-teal-700 dark:text-teal-400 font-medium underline underline-offset-2"
-                          >
-                            SQL Workbench
-                          </button>
-                          .
-                        </p>
-                      </div>
-                      <SampleQuestions onSelect={handleSend} />
+              {loading && (
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-full bg-teal-50 dark:bg-teal-950 border border-teal-200 dark:border-teal-800 flex items-center justify-center flex-shrink-0">
+                    <Bot className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3 shadow-sm">
+                    <div className="flex items-center gap-1.5 h-4">
+                      <span className="w-2 h-2 rounded-full bg-teal-600/70 typing-dot" />
+                      <span className="w-2 h-2 rounded-full bg-teal-600/70 typing-dot" />
+                      <span className="w-2 h-2 rounded-full bg-teal-600/70 typing-dot" />
                     </div>
-                  )}
-
-                  {messages.map((msg, i) => (
-                    <ChatMessage key={i} message={msg} onOpenInSql={handleOpenInSql} />
-                  ))}
-
-                  {loading && (
-                    <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-xs max-w-md">
-                      <div className="flex items-center gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
-                        <span className="text-xs text-slate-600 dark:text-slate-400">
-                          Querying academic records...
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div ref={chatEndRef} />
-                </div>
-              </main>
-
-              <footer className="px-4 sm:px-8 py-3.5 border-t border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                <div className="max-w-3xl mx-auto">
-                  {messages.length > 0 && (
-                    <div className="mb-2">
-                      <SampleQuestions onSelect={handleSend} compact={true} />
-                    </div>
-                  )}
-                  <div className="flex items-end gap-2 bg-stone-50 dark:bg-slate-800/80 rounded-xl p-2 border border-stone-200 dark:border-slate-700 focus-within:border-teal-600 dark:focus-within:border-teal-500 transition-colors">
-                    <textarea
-                      ref={inputRef}
-                      value={input}
-                      onChange={(e) => setInput(e.target.value)}
-                      onKeyDown={handleKeyDown}
-                      placeholder="Ask about student grades, course enrollments, or department averages..."
-                      rows={1}
-                      className="flex-1 bg-transparent resize-none border-none outline-hidden text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 max-h-32 px-2 py-1"
-                    />
-                    <button
-                      onClick={() => handleSend()}
-                      disabled={!input.trim() || loading}
-                      className="p-2 rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white disabled:opacity-40 transition-colors shadow-xs"
-                      aria-label="Run natural language query"
-                    >
-                      {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                    </button>
                   </div>
                 </div>
-              </footer>
-            </>
+              )}
+
+              <div ref={chatEndRef} />
+            </div>
           )}
         </div>
-      </div>
+      </main>
 
-      {/* ── Query Log Drawer ── */}
+      {/* ── Chat Input Composer ── */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5">
+        <div className="max-w-3xl mx-auto">
+          {messages.length > 0 && (
+            <div className="mb-2.5">
+              <SampleQuestions onSelect={handleSend} compact={true} />
+            </div>
+          )}
+          <div className="flex items-end gap-2 bg-slate-50 dark:bg-slate-800/80 rounded-2xl p-2 border border-slate-200 dark:border-slate-700 focus-within:border-teal-600 dark:focus-within:border-teal-500 focus-within:bg-white dark:focus-within:bg-slate-900 transition-all shadow-sm">
+            <textarea
+              ref={inputRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              maxLength={MAX_QUESTION_LENGTH}
+              placeholder="Ask a question about students, courses, or grades..."
+              rows={1}
+              aria-label="Ask a question"
+              className="flex-1 bg-transparent resize-none border-none outline-none text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 max-h-32 px-2.5 py-1.5"
+            />
+            {input.length >= 400 && (
+              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 pb-2 px-1">
+                {input.length}/{MAX_QUESTION_LENGTH}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSend()}
+              disabled={!input.trim() || loading}
+              className="p-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white disabled:opacity-40 transition-colors shadow-sm"
+              aria-label="Send message"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* ── Recent Questions Drawer ── */}
       <HistoryDrawer
         isOpen={historyOpen}
         onClose={() => setHistoryOpen(false)}
         history={historyList}
         onSelectQuery={(q) => handleSend(q)}
-        onOpenSql={handleOpenInSql}
         onClearHistory={handleClearHistory}
+        error={historyError}
       />
     </div>
   );

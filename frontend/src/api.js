@@ -14,11 +14,11 @@ async function handleResponse(res) {
 }
 
 /** POST /api/chat */
-export async function sendQuestion(question) {
+export async function sendQuestion(question, history = []) {
   const res = await fetch(`${API_BASE}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
   });
   return (await handleResponse(res)).json();
 }
