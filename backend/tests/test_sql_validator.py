@@ -7,7 +7,6 @@ comment hiding, string literals containing keywords, and read-only enforcement.
 
 import sys
 import os
-import pytest
 
 # Allow importing from parent directory
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

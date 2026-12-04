@@ -6,7 +6,6 @@ Temperature 0 is used for SQL generation (deterministic output).
 """
 
 import os
-import json
 import httpx
 from dotenv import load_dotenv
 

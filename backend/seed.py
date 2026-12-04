@@ -5,7 +5,6 @@ Idempotent: drops and recreates all tables on every run.
 
 import sqlite3
 import os
-from datetime import date
 
 DB_PATH = os.getenv("DB_PATH") or os.path.join(os.path.dirname(__file__), "student_data.db")
 

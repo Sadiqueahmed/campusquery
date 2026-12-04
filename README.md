@@ -3,10 +3,10 @@
 Conversational Student & Course Assistant backed by a read-only SQLite academic database.
 
 [![CI](https://github.com/Sadiqueahmed/campusquery/actions/workflows/ci.yml/badge.svg)](https://github.com/Sadiqueahmed/campusquery/actions)
-[![Tests](https://img.shields.io/badge/Tests-34%20Backend%20%2B%203%20Frontend%20Passing-brightgreen.svg?style=flat)](backend/tests/)
+[![Tests](https://img.shields.io/badge/Tests-31%20Backend%20%2B%203%20Frontend%20Passing-brightgreen.svg?style=flat)](backend/tests/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=flat)](LICENSE)
 
-CampusQuery pairs a clean chat interface (with multi-turn follow-up context, collapsible result tables/charts, CSV export, and persistent query history) with a multi-layer read-only SQLite execution engine and optional direct SQL/records APIs.
+CampusQuery pairs a clean chat interface (with multi-turn follow-up context, collapsible result tables/charts, CSV export, and persistent query history) with a multi-layer read-only SQLite execution engine.
 
 ## Features
 
@@ -14,7 +14,6 @@ CampusQuery pairs a clean chat interface (with multi-turn follow-up context, col
 - **Interactive Results & Charts**: Expandable result tables with auto-detected bar chart visualization for numeric columns (`DataVisualization`) and copyable plain-text summaries.
 - **Safe CSV Export**: Streams UTF-8 BOM CSV files (`POST /api/export-csv`) with SQL re-validation and formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`).
 - **Persistent Query History & Theme Support**: Slide-out drawer backed by disk persistence (`backend/query_history.json`, capped at 50 entries) plus light/dark mode persistence.
-- **Direct Read-Only APIs**: Also exposes `/api/schema`, `/api/records/{table}`, and `/api/sql` endpoints protected by the same read-only SQLite sandbox.
 
 ## Architecture
 
@@ -22,13 +21,11 @@ CampusQuery pairs a clean chat interface (with multi-turn follow-up context, col
 flowchart TD
     UI[React + Vite Frontend] -->|REST API| API[FastAPI Backend]
 
-    API -->|GET /api/schema, /api/records| DB_Direct[Parameterized Read Queries]
-    API -->|POST /api/sql| Val[SQL Validator]
     API -->|POST /api/chat| LLM[LLM Client: Gemini / Groq / Ollama]
+    API -->|POST /api/export-csv| Val[SQL Validator]
     LLM --> Val
 
     Val -->|Validated SELECT/WITH| Sandbox[Read-Only SQLite Connection]
-    DB_Direct --> Sandbox
 
     subgraph Sandbox["SQLite Read-Only Isolation"]
         URI["?mode=ro URI"] --> Pragma["PRAGMA query_only = ON"]
@@ -144,9 +141,6 @@ The app runs on `http://localhost:8000`.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | DB connection status, table counts, LLM config state |
-| `GET` | `/api/schema` | Table schemas, column metadata, departments, semesters |
-| `GET` | `/api/records/{table}` | Parameterized browse/filter for `students`, `courses`, `enrollments` |
-| `POST` | `/api/sql` | Validate and execute a direct read-only SQL query |
 | `POST` | `/api/chat` | Convert natural language to SQL and summarize results |
 | `POST` | `/api/export-csv` | Re-validate SQL and stream UTF-8 BOM CSV |
 | `GET` | `/api/history` | Recent persistent query log (up to 50 entries) |
@@ -200,12 +194,11 @@ campusquery/
             ├── ChatMessage.jsx
             ├── DataVisualization.jsx
             ├── HistoryDrawer.jsx
-            ├── RecordsBrowser.jsx
             ├── SampleQuestions.jsx
-            ├── SchemaSidebar.jsx
             ├── SqlResultPanel.jsx
-            ├── SqlWorkbench.jsx
             └── ThemeToggle.jsx
+    └── tests/
+        └── api.test.mjs
 ```
 
 ## License

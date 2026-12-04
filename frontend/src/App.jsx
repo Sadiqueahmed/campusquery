@@ -111,7 +111,7 @@ export default function App() {
     }
   };
 
-  const nlHistoryCount = historyList.filter((h) => !h.question?.startsWith('SQL: ')).length;
+  const historyCount = historyList.length;
   const serviceIssue =
     health && (!health.db_connected || !health.llm_configured)
       ? !health.db_connected
@@ -181,9 +181,9 @@ export default function App() {
             >
               <History className="w-4 h-4" />
               <span className="hidden sm:inline">History</span>
-              {nlHistoryCount > 0 && (
+              {historyCount > 0 && (
                 <span className="text-[10px] font-semibold px-1.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
-                  {nlHistoryCount}
+                  {historyCount}
                 </span>
               )}
             </button>

@@ -288,11 +288,9 @@ def _try_deterministic_fallback(question: str) -> Optional[dict]:
     except Exception:
         return None
 
-    def _run_sql(sql: str, params: tuple = (), summary_fn=None) -> dict:
+    def _run_sql(sql: str, summary_fn=None) -> dict:
         clean_sql = validate(sql)
-        res = execute_query(clean_sql, params)
-        # Note: if params were used, interpolate safely only for clean_sql? Actually exportCsv re-runs sql without params!
-        # So deterministic fallback builds safe validated SQL using sanitized literals from known DB values/numbers only.
+        res = execute_query(clean_sql)
         answer = summary_fn(res) if summary_fn else _format_deterministic_summary(res)
         if res.get("truncated"):
             answer += f"\n\nNote: Results were capped at {res['row_count']} rows."

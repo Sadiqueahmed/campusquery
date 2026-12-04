@@ -147,7 +147,7 @@ export default function ChatMessage({ message }) {
 
       <div className="min-w-0 max-w-[85%] space-y-2.5">
         <div
-          className={`group relative rounded-2xl rounded-tl-sm px-4 py-3 shadow-sm ${
+          className={`relative rounded-2xl rounded-tl-sm px-4 py-3 shadow-sm ${
             isBlocked
               ? 'bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60'
               : isRefusal

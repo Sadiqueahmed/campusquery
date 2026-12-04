@@ -13,8 +13,6 @@ export default function HistoryDrawer({ isOpen, onClose, history, onSelectQuery,
 
   if (!isOpen) return null;
 
-  const visibleHistory = history.filter((item) => !item.question?.startsWith('SQL: '));
-
   const formatTime = (isoString) => {
     try {
       const date = new Date(isoString);
@@ -37,9 +35,9 @@ export default function HistoryDrawer({ isOpen, onClose, history, onSelectQuery,
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-teal-700 dark:text-teal-400" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Recent Questions</h2>
-            {visibleHistory.length > 0 && (
+            {history.length > 0 && (
               <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-900">
-                {visibleHistory.length}
+                {history.length}
               </span>
             )}
           </div>
@@ -54,7 +52,7 @@ export default function HistoryDrawer({ isOpen, onClose, history, onSelectQuery,
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-          {visibleHistory.length === 0 ? (
+          {history.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-center py-12">
               <Clock className="w-10 h-10 text-slate-300 dark:text-slate-700 mb-3" />
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">No recent questions</p>
@@ -63,7 +61,7 @@ export default function HistoryDrawer({ isOpen, onClose, history, onSelectQuery,
               </p>
             </div>
           ) : (
-            visibleHistory.map((item) => (
+            history.map((item) => (
               <button
                 type="button"
                 key={item.id}
@@ -108,7 +106,7 @@ export default function HistoryDrawer({ isOpen, onClose, history, onSelectQuery,
           )}
         </div>
 
-        {visibleHistory.length > 0 && (
+        {history.length > 0 && (
           <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2">
             {error && (
               <p className="text-xs text-red-600 dark:text-red-400 text-center">{error}</p>

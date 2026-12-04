@@ -169,46 +169,6 @@ def test_frontend_static_serving():
     assert "CampusQuery" in response.text
 
 
-def test_schema_endpoint():
-    response = client.get("/api/schema")
-    assert response.status_code == 200
-    data = response.json()
-    table_names = [t["name"] for t in data["tables"]]
-    assert table_names == ["students", "courses", "enrollments"]
-    assert "Computer Science" in data["departments"]
-    assert len(data["semesters"]) > 0
-
-
-def test_records_browser_endpoints():
-    res = client.get("/api/records/students?search=Rahul")
-    assert res.status_code == 200
-    data = res.json()
-    assert data["table"] == "students"
-    assert data["row_count"] >= 1
-    assert "roll_number" in data["columns"]
-
-    res_enroll = client.get("/api/records/enrollments?department=Mathematics")
-    assert res_enroll.status_code == 200
-    assert res_enroll.json()["row_count"] > 0
-
-    res_bad = client.get("/api/records/unknown_table")
-    assert res_bad.status_code == 404
-
-
-def test_sql_workbench_endpoint():
-    res = client.post("/api/sql", json={"sql": "SELECT roll_number, name FROM students LIMIT 3"})
-    assert res.status_code == 200
-    data = res.json()
-    assert data["row_count"] == 3
-    assert data["columns"] == ["roll_number", "name"]
-    assert data["csv_available"] is True
-    assert data["duration_ms"] >= 0
-
-    blocked = client.post("/api/sql", json={"sql": "DROP TABLE students"})
-    assert blocked.status_code == 400
-    assert blocked.json()["error"]["code"] == "blocked_unsafe_sql"
-
-
 def test_chat_greeting_returns_friendly_reply():
     response = client.post("/api/chat", json={"question": "hello"})
     assert response.status_code == 200
@@ -289,8 +249,6 @@ def test_chat_deterministic_fallback_answers_common_queries():
 
 
 def test_chat_scalar_result_skips_second_llm_call():
-    import query_engine
-
     with (
         patch("query_engine.is_configured", return_value=True),
         patch(
