@@ -13,11 +13,7 @@ export default function ThemeToggle() {
       title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
     >
-      {isDark ? (
-        <Sun className="w-4 h-4 text-amber-400 hover:rotate-45 transition-transform" />
-      ) : (
-        <Moon className="w-4 h-4 text-slate-700 hover:-rotate-12 transition-transform" />
-      )}
+      {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
     </button>
   );
 }

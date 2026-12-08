@@ -15,12 +15,12 @@ def seed():
     conn.execute("PRAGMA foreign_keys = ON")
     cur = conn.cursor()
 
-    # ── Drop existing tables (reverse dependency order) ──
+    # Drop existing tables in reverse dependency order
     cur.execute("DROP TABLE IF EXISTS enrollments")
     cur.execute("DROP TABLE IF EXISTS courses")
     cur.execute("DROP TABLE IF EXISTS students")
 
-    # ── Create tables ──
+    # Create tables
     cur.execute("""
         CREATE TABLE students (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,11 +56,11 @@ def seed():
         )
     """)
 
-    # ── Indexes on FK columns for query performance ──
+    # Indexes on FK columns for query performance
     cur.execute("CREATE INDEX idx_enrollments_student_id ON enrollments(student_id)")
     cur.execute("CREATE INDEX idx_enrollments_course_id  ON enrollments(course_id)")
 
-    # ── Seed students (15 students, realistic Indian names) ──
+    # Seed students (15 students)
     students = [
         ("CS001", "Rahul Sharma",     "rahul.sharma@university.edu",     "Computer Science", 3, "2024-08-01"),
         ("CS002", "Priya Patel",      "priya.patel@university.edu",      "Computer Science", 2, "2025-08-01"),
@@ -83,7 +83,7 @@ def seed():
         students,
     )
 
-    # ── Seed courses (8 courses) ──
+    # Seed courses (8 courses)
     courses = [
         ("MATH101", "Mathematics",              "Mathematics",      4, "Dr. R. Krishnamurthy"),
         ("CS101",   "Computer Science",          "Computer Science", 4, "Dr. S. Venkatesh"),
@@ -99,7 +99,7 @@ def seed():
         courses,
     )
 
-    # ── Helper: compute grade from marks ──
+    # Compute grade from marks
     def grade_from_marks(m: int) -> str:
         if m >= 90: return "A+"
         if m >= 80: return "A"
@@ -109,7 +109,7 @@ def seed():
         if m >= 40: return "D"
         return "F"
 
-    # ── Seed enrollments (45-50 rows, 3-4 per student) ──
+    # Seed enrollments (51 rows, 3-4 per student)
     # Format: (student_id, course_id, semester, marks)
     enrollment_data = [
         # Rahul Sharma (id=1) — CS dept, 4 courses, scores 85 in Math (above 80)
@@ -202,7 +202,7 @@ def seed():
 
     conn.commit()
 
-    # ── Print summary ──
+    # Print summary
     s_count = cur.execute("SELECT COUNT(*) FROM students").fetchone()[0]
     c_count = cur.execute("SELECT COUNT(*) FROM courses").fetchone()[0]
     e_count = cur.execute("SELECT COUNT(*) FROM enrollments").fetchone()[0]

@@ -68,6 +68,10 @@ def test_authorizer_blocks_dml():
     with pytest.raises(sqlite3.DatabaseError):
         cur.execute("ATTACH DATABASE ':memory:' AS hack")
 
+    # sqlite_master / internal tables
+    with pytest.raises(sqlite3.DatabaseError):
+        cur.execute("SELECT name FROM sqlite_master")
+
     conn.close()
 
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 
-const THEME_KEY = 'campusquery-theme-v2';
+const THEME_KEY = 'campusquery-theme';
 
 export function useTheme() {
   const [theme, setTheme] = useState(() => {
@@ -9,17 +9,15 @@ export function useTheme() {
       if (saved === 'dark' || saved === 'light') {
         return saved;
       }
+      if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+        return 'dark';
+      }
     } catch (_) {}
     return 'light';
   });
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
       localStorage.setItem(THEME_KEY, theme);
     } catch (_) {}

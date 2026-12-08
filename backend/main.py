@@ -1,7 +1,8 @@
 """
-main.py — FastAPI application with health, chat, export-csv, and query history endpoints.
+main.py — FastAPI backend for CampusQuery.
 """
 
+import asyncio
 import csv
 import io
 import logging
@@ -10,62 +11,56 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:
-    from slowapi import Limiter, _rate_limit_exceeded_handler
-    from slowapi.util import get_remote_address
+    from slowapi import Limiter
     from slowapi.errors import RateLimitExceeded
+    from slowapi.util import get_remote_address
 
     _HAS_SLOWAPI = True
 except ImportError:
     _HAS_SLOWAPI = False
 
 import database
-import llm_client
 import history
+import llm_client
 from query_engine import process_question
-from sql_validator import validate, ValidationError
+from sql_validator import ValidationError, validate
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-# ── Lifespan: check DB exists on startup ──
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not database.db_exists():
         logger.warning("Database not found. Run 'python seed.py' first.")
     yield
+    await llm_client.close_client()
 
 
 app = FastAPI(title="CampusQuery API", version="1.0.0", lifespan=lifespan)
 
-# Rate limiter (graceful fallback when slowapi is not installed)
 if _HAS_SLOWAPI:
     limiter = Limiter(key_func=get_remote_address)
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    @app.exception_handler(RateLimitExceeded)
+    async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        return JSONResponse(
+            status_code=429,
+            content={"error": {"code": "rate_limited", "message": "Too many requests. Please slow down."}},
+        )
+
+    _rate_limit = limiter.limit
 else:
-    limiter = None
-    logger.warning(
-        "slowapi not installed — rate limiting disabled. "
-        "Run 'pip install slowapi' to enable it."
-    )
+    def _rate_limit(*_args, **_kwargs):
+        return lambda fn: fn
 
 
-def _noop_limit(*_args, **_kwargs):
-    """Passthrough decorator used when slowapi is not installed."""
-    def _wrap(fn):
-        return fn
-    return _wrap
-
-
-_rate_limit = limiter.limit if limiter else _noop_limit
-
-# CORS for the Vite dev server
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -75,7 +70,6 @@ app.add_middleware(
 )
 
 
-# ── Pydantic models ──
 class ChatTurn(BaseModel):
     role: str = Field(..., pattern="^(user|assistant)$")
     content: str = Field(..., max_length=2000)
@@ -114,10 +108,9 @@ class HealthResponse(BaseModel):
     llm_configured: bool
 
 
-# ── Global exception handler ──
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"Unhandled error: {exc}", exc_info=True)
+    logger.error("Unhandled error: %s", exc, exc_info=True)
     return JSONResponse(
         status_code=500,
         content={
@@ -132,9 +125,8 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-# ── Endpoints ──
 @app.get("/api/health", response_model=HealthResponse)
-async def health():
+def health():
     db_ok = database.db_exists()
     counts = database.get_table_counts() if db_ok else {}
     return HealthResponse(
@@ -160,19 +152,14 @@ async def chat_endpoint(request: Request, req: ChatRequest):
         history=[turn.model_dump() for turn in req.history],
     )
 
-    # Wrap error dict into ErrorDetail if present
-    error = None
-    if result.get("error"):
-        error = ErrorDetail(**result["error"])
-
-    # Determine status for history tracking
+    error = ErrorDetail(**result["error"]) if result.get("error") else None
     if error:
         status = "refused" if error.code in ("cannot_answer", "blocked_unsafe_sql") else "error"
     else:
         status = "success"
 
-    # Log in history
-    history.add_entry(
+    await asyncio.to_thread(
+        history.add_entry,
         question=req.question,
         sql=result.get("sql"),
         answer=result["answer"],
@@ -192,13 +179,13 @@ async def chat_endpoint(request: Request, req: ChatRequest):
 
 
 @app.get("/api/history")
-async def get_history_endpoint():
-    """Return the recent query history."""
+def get_history_endpoint():
+    """Return recent query history."""
     return history.get_history()
 
 
 @app.delete("/api/history")
-async def clear_history_endpoint():
+def clear_history_endpoint():
     """Clear query history."""
     history.clear_history()
     return {"cleared": True}
@@ -206,15 +193,14 @@ async def clear_history_endpoint():
 
 @app.post("/api/export-csv")
 @_rate_limit("20/minute")
-async def export_csv(request: Request, req: ExportRequest):
-    """Re-validate and re-execute the SQL, then stream as CSV."""
+def export_csv(request: Request, req: ExportRequest):
+    """Re-validate SQL, execute read-only, and stream a formula-safe UTF-8 BOM CSV."""
     if not database.db_exists():
         return JSONResponse(
             status_code=503,
             content={"error": {"code": "db_missing", "message": "student_data.db not found."}},
         )
 
-    # Validate again — never trust client-sent SQL
     try:
         clean_sql = validate(req.sql)
     except ValidationError as ve:
@@ -225,49 +211,49 @@ async def export_csv(request: Request, req: ExportRequest):
 
     try:
         result = database.execute_query(clean_sql)
-    except Exception as e:
+    except Exception as exc:
         return JSONResponse(
             status_code=400,
-            content={"error": {"code": "query_failed", "message": str(e)}},
+            content={"error": {"code": "query_failed", "message": str(exc)}},
         )
 
-    # Build CSV in memory with UTF-8 BOM for Excel compatibility
     output = io.StringIO()
-    output.write('\ufeff')  # UTF-8 BOM
+    output.write("\ufeff")
     writer = csv.writer(output)
-
-    # Write header
     writer.writerow(result["columns"])
 
-    # Write rows with formula injection protection
     for row in result["rows"]:
         safe_row = []
         for cell in row:
             if isinstance(cell, str) and cell and (
-                cell[0] in ('=', '+', '-', '@', '\t', '\r')
-                or cell.lstrip()[:1] in ('=', '+', '-', '@')
+                cell[0] in ("=", "+", "-", "@", "\t", "\r", "\n")
+                or cell.lstrip()[:1] in ("=", "+", "-", "@")
             ):
-                cell = "'" + cell  # Neutralize formula injection
+                cell = "'" + cell
             safe_row.append(cell)
         writer.writerow(safe_row)
 
     output.seek(0)
+    headers = {"Content-Disposition": 'attachment; filename="campusquery_results.csv"'}
+    if result.get("truncated"):
+        headers["X-Truncated"] = "true"
+
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="query_results.csv"'},
+        headers=headers,
     )
 
 
-# ── Production static frontend serving (Docker or single-port) ──
+# Serve built React frontend when present (Docker / single-port mode)
 _DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if _DIST_DIR.is_dir():
     _DIST_ROOT = _DIST_DIR.resolve()
-    app.mount("/assets", StaticFiles(directory=_DIST_DIR / "assets"), name="assets")
+    if (_DIST_DIR / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=_DIST_DIR / "assets"), name="assets")
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
-        # Don't catch /api
         if full_path == "api" or full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
         target = (_DIST_DIR / full_path).resolve()

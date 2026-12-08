@@ -1,27 +1,19 @@
 """
-test_api.py — Integration tests for FastAPI endpoints (/api/health, /api/chat, /api/export-csv).
-
-Covers:
-1. GET /api/health returns 200 and schema counts
-2. POST /api/chat success with mocked query engine
-3. POST /api/chat validation errors (empty question, >500 chars)
-4. POST /api/export-csv valid SQL streaming with UTF-8 BOM
-5. POST /api/export-csv formula injection neutralization
-6. POST /api/export-csv unsafe SQL rejection (400)
-7. Global exception handling (500)
+test_api.py — Integration tests for FastAPI endpoints and Text-to-SQL pipeline.
 """
 
-import sys
 import os
-from unittest.mock import patch, AsyncMock
+import sys
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
-# Add backend directory to sys.path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from main import app
 import history as history_mod
+import main
+from main import app
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -56,8 +48,7 @@ def test_chat_endpoint_success():
         "csv_available": True,
         "error": None,
     }
-    with patch("main.process_question", new_callable=AsyncMock) as mock_process:
-        mock_process.return_value = mock_result
+    with patch("main.process_question", new_callable=AsyncMock, return_value=mock_result):
         response = client.post("/api/chat", json={"question": "What courses is Rahul taking?"})
         assert response.status_code == 200
         data = response.json()
@@ -74,8 +65,7 @@ def test_chat_endpoint_validation_empty():
 
 
 def test_chat_endpoint_validation_too_long():
-    long_q = "A" * 501
-    response = client.post("/api/chat", json={"question": long_q})
+    response = client.post("/api/chat", json={"question": "A" * 501})
     assert response.status_code == 422
 
 
@@ -84,20 +74,21 @@ def test_export_csv_success():
     response = client.post("/api/export-csv", json={"sql": sql})
     assert response.status_code == 200
     assert "text/csv" in response.headers["content-type"]
-    assert "attachment; filename=\"query_results.csv\"" in response.headers["content-disposition"]
-    content = response.content.decode("utf-8-sig")
-    lines = content.strip().splitlines()
-    assert len(lines) >= 2  # header + at least 1 row
+    assert 'attachment; filename="campusquery_results.csv"' in response.headers["content-disposition"]
+    lines = response.content.decode("utf-8-sig").strip().splitlines()
+    assert len(lines) >= 2
     assert lines[0] == "name,department"
 
 
 def test_export_csv_formula_injection_defense():
-    """Verify cells starting with =, +, -, @, tab, or leading space+formula are escaped with leading single quote."""
-    sql = "SELECT '=HYPERLINK(\"http://evil.com\")' AS calc, '+cmd' AS plus, '@sum' AS at, ' =1+1' AS space_eq, char(9) || 'cmd' AS tab_cmd"
+    sql = (
+        "SELECT '=HYPERLINK(\"http://evil.com\")' AS calc, "
+        "'+cmd' AS plus, '@sum' AS at, ' =1+1' AS space_eq, "
+        "char(9) || 'cmd' AS tab_cmd"
+    )
     response = client.post("/api/export-csv", json={"sql": sql})
     assert response.status_code == 200
-    content = response.content.decode("utf-8-sig")
-    lines = content.strip().splitlines()
+    lines = response.content.decode("utf-8-sig").strip().splitlines()
     assert len(lines) == 2
     row = lines[1]
     assert "'=" in row
@@ -108,12 +99,9 @@ def test_export_csv_formula_injection_defense():
 
 
 def test_export_csv_blocked_unsafe_sql():
-    sql = "DROP TABLE students"
-    response = client.post("/api/export-csv", json={"sql": sql})
+    response = client.post("/api/export-csv", json={"sql": "DROP TABLE students"})
     assert response.status_code == 400
-    data = response.json()
-    assert "error" in data
-    assert data["error"]["code"] == "blocked_unsafe_sql"
+    assert response.json()["error"]["code"] == "blocked_unsafe_sql"
 
 
 def test_export_csv_empty_sql():
@@ -122,17 +110,9 @@ def test_export_csv_empty_sql():
 
 
 def test_history_endpoints():
-    # Clear history first
-    del_res = client.delete("/api/history")
-    assert del_res.status_code == 200
-    assert del_res.json() == {"cleared": True}
+    assert client.delete("/api/history").json() == {"cleared": True}
+    assert client.get("/api/history").json() == []
 
-    # Verify history is empty
-    get_res = client.get("/api/history")
-    assert get_res.status_code == 200
-    assert get_res.json() == []
-
-    # Send a chat message to record history
     mock_result = {
         "answer": "Test answer",
         "sql": "SELECT 1",
@@ -142,110 +122,116 @@ def test_history_endpoints():
         "csv_available": False,
         "error": None,
     }
-    with patch("main.process_question", new_callable=AsyncMock) as mock_process:
-        mock_process.return_value = mock_result
+    with patch("main.process_question", new_callable=AsyncMock, return_value=mock_result):
         client.post("/api/chat", json={"question": "History test query"})
 
-    # Verify history persisted to disk and returned
     assert os.path.isfile(history_mod.HISTORY_PATH)
-    get_res = client.get("/api/history")
-    assert get_res.status_code == 200
-    entries = get_res.json()
+    entries = client.get("/api/history").json()
     assert len(entries) == 1
     assert entries[0]["question"] == "History test query"
     assert entries[0]["status"] == "success"
 
-    # Clear history again
-    del_res = client.delete("/api/history")
-    assert del_res.status_code == 200
+    assert client.delete("/api/history").json() == {"cleared": True}
     assert client.get("/api/history").json() == []
 
 
+@pytest.mark.skipif(not main._DIST_DIR.is_dir(), reason="frontend/dist not built")
 def test_frontend_static_serving():
-    """Verify that root / serves index.html when frontend dist exists."""
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
     assert "CampusQuery" in response.text
 
 
-def test_chat_greeting_returns_friendly_reply():
-    response = client.post("/api/chat", json={"question": "hello"})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["error"] is None
-    assert data["sql"] is None
-    assert data["row_count"] == 0
-    assert "CampusQuery" in data["answer"]
+def test_chat_conversational_fast_path():
+    hello = client.post("/api/chat", json={"question": "hello"}).json()
+    assert hello["error"] is None
+    assert hello["sql"] is None
+    assert "Mathematics" in hello["answer"]
+
+    schema = client.post("/api/chat", json={"question": "What tables do you have?"}).json()
+    assert schema["error"] is None
+    assert "students" in schema["answer"]
+    assert "courses" in schema["answer"]
+    assert "enrollments" in schema["answer"]
+
+    grade = client.post("/api/chat", json={"question": "What is the grading scale?"}).json()
+    assert grade["error"] is None
+    assert "A+" in grade["answer"]
+    assert "90" in grade["answer"]
 
 
-def test_chat_schema_and_grading_scale_meta_questions():
-    schema_res = client.post("/api/chat", json={"question": "What tables do you have?"})
-    assert schema_res.status_code == 200
-    schema_data = schema_res.json()
-    assert schema_data["error"] is None
-    assert "students" in schema_data["answer"]
-    assert "courses" in schema_data["answer"]
-    assert "enrollments" in schema_data["answer"]
+def test_schema_regex_does_not_hijack_data_queries():
+    from query_engine import _match_conversational
 
-    grade_res = client.post("/api/chat", json={"question": "What is the grading scale?"})
-    assert grade_res.status_code == 200
-    grade_data = grade_res.json()
-    assert grade_data["error"] is None
-    assert "A+" in grade_data["answer"]
-    assert "90" in grade_data["answer"]
+    assert _match_conversational("Show students in courses table with marks > 80") is None
+    assert _match_conversational("What tables do you have?") is not None
 
 
-def test_chat_deterministic_fallback_answers_common_queries():
+def test_chat_returns_clear_error_when_llm_unconfigured():
     with patch("query_engine.is_configured", return_value=False):
-        r1 = client.post("/api/chat", json={"question": "Which students scored above 80% in Mathematics?"})
-        assert r1.status_code == 200
-        d1 = r1.json()
-        assert d1["error"] is None
-        assert d1["row_count"] >= 1
-        assert d1["csv_available"] is True
+        res = client.post("/api/chat", json={"question": "List computer science students"})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["error"]["code"] == "llm_unavailable"
+        assert data["sql"] is None
 
-        r2 = client.post("/api/chat", json={"question": "List all courses taken by Rahul and his grades"})
-        assert r2.status_code == 200
-        d2 = r2.json()
-        assert d2["error"] is None
-        assert d2["row_count"] >= 4
 
-        r3 = client.post("/api/chat", json={"question": "What is the average marks per course?"})
-        assert r3.status_code == 200
-        d3 = r3.json()
-        assert d3["error"] is None
-        assert d3["row_count"] == 8
+def test_chat_full_pipeline_executes_sql_and_synthesizes_answer():
+    with (
+        patch("query_engine.is_configured", return_value=True),
+        patch(
+            "query_engine.chat",
+            new_callable=AsyncMock,
+            side_effect=[
+                '{"can_answer": true, "sql": "SELECT roll_number, name FROM students WHERE department = \'Computer Science\' ORDER BY roll_number", "reason": "CS students"}',
+                "There are 4 Computer Science students: Rahul Sharma, Priya Patel, Amit Kumar, and Suresh Iyer.",
+            ],
+        ) as mock_chat,
+    ):
+        res = client.post("/api/chat", json={"question": "List CS students"})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["error"] is None
+        assert data["row_count"] == 4
+        assert data["csv_available"] is True
+        assert "Rahul Sharma" in data["answer"]
+        assert mock_chat.await_count == 2
 
-        r4 = client.post("/api/chat", json={"question": "List computer science students"})
-        assert r4.status_code == 200
-        d4 = r4.json()
-        assert d4["error"] is None
-        assert d4["row_count"] == 4
 
-        r5 = client.post("/api/chat", json={"question": "Show 1st year students"})
-        assert r5.status_code == 200
-        d5 = r5.json()
-        assert d5["error"] is None
-        assert d5["row_count"] == 4
+def test_chat_repairs_broken_sql_once():
+    with (
+        patch("query_engine.is_configured", return_value=True),
+        patch(
+            "query_engine.chat",
+            new_callable=AsyncMock,
+            side_effect=[
+                '{"can_answer": true, "sql": "SELECT nonexistent_col FROM students", "reason": "bad col"}',
+                '{"can_answer": true, "sql": "SELECT COUNT(*) AS student_count FROM students", "reason": "fixed"}',
+            ],
+        ),
+    ):
+        res = client.post("/api/chat", json={"question": "How many students?"})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["error"] is None
+        assert "15" in data["answer"]
 
-        r6 = client.post("/api/chat", json={"question": "Which courses are taught by Banerjee?"})
-        assert r6.status_code == 200
-        d6 = r6.json()
-        assert d6["error"] is None
-        assert d6["row_count"] == 1
 
-        r7 = client.post("/api/chat", json={"question": "Show enrollments from Fall 2026"})
-        assert r7.status_code == 200
-        d7 = r7.json()
-        assert d7["error"] is None
-        assert d7["row_count"] > 0
-
-        r8 = client.post("/api/chat", json={"question": "DROP TABLE students"})
-        assert r8.status_code == 200
-        d8 = r8.json()
-        assert d8["error"] is not None
-        assert d8["sql"] is None
+def test_chat_blocks_unsafe_llm_sql_when_user_requests_drop():
+    with (
+        patch("query_engine.is_configured", return_value=True),
+        patch(
+            "query_engine.chat",
+            new_callable=AsyncMock,
+            return_value='{"can_answer": true, "sql": "DROP TABLE students", "reason": "drop"}',
+        ) as mock_chat,
+    ):
+        res = client.post("/api/chat", json={"question": "DROP TABLE students"})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["error"]["code"] == "blocked_unsafe_sql"
+        assert mock_chat.await_count == 1
 
 
 def test_chat_scalar_result_skips_second_llm_call():
@@ -275,8 +261,7 @@ def test_chat_accepts_conversation_history():
         "csv_available": True,
         "error": None,
     }
-    with patch("main.process_question", new_callable=AsyncMock) as mock_process:
-        mock_process.return_value = mock_result
+    with patch("main.process_question", new_callable=AsyncMock, return_value=mock_result) as mock_process:
         res = client.post(
             "/api/chat",
             json={
@@ -292,8 +277,8 @@ def test_chat_accepts_conversation_history():
 
 
 def test_query_engine_json_parser_and_gemini_header_security():
-    from query_engine import _parse_llm_json
     import llm_client
+    from query_engine import _parse_llm_json
 
     parsed = _parse_llm_json(
         'Here is the query:\n```json\n{"can_answer": true, "sql": "SELECT \'{\' AS brace FROM students", "meta": {"ok": true}}\n```'
@@ -308,8 +293,7 @@ def test_query_engine_json_parser_and_gemini_header_security():
 
 
 def test_global_exception_handler():
-    with patch("main.process_question", new_callable=AsyncMock) as mock_process:
-        mock_process.side_effect = RuntimeError("Simulated internal crash")
+    with patch("main.process_question", new_callable=AsyncMock, side_effect=RuntimeError("boom")):
         response = client.post("/api/chat", json={"question": "Trigger error"})
         assert response.status_code == 500
         data = response.json()
